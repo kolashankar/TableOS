@@ -13,6 +13,12 @@ import MenuManager from './pages/admin/MenuManager';
 import OrdersManager from './pages/admin/OrdersManager';
 import TablesManager from './pages/admin/TablesManager';
 import StaffManager from './pages/admin/StaffManager';
+import Analytics from './pages/admin/Analytics';
+import AdminSettings from './pages/admin/Settings';
+import TemplateManager from './pages/admin/Templates';
+import ReviewsManager from './pages/admin/Reviews';
+import CouponsManager from './pages/admin/Coupons';
+import LoyaltyManager from './pages/admin/Loyalty';
 import CustomerHome from './pages/customer/Home';
 import CustomerMenu from './pages/customer/Menu';
 import Cart from './pages/customer/Cart';
@@ -49,6 +55,12 @@ function App() {
         <Route path="/admin/orders" element={<ProtectedRoute allowedRoles={['ADMIN','MANAGER','SUPER_ADMIN']}><OrdersManager /></ProtectedRoute>} />
         <Route path="/admin/tables" element={<ProtectedRoute allowedRoles={['ADMIN','MANAGER','SUPER_ADMIN']}><TablesManager /></ProtectedRoute>} />
         <Route path="/admin/staff" element={<ProtectedRoute allowedRoles={['ADMIN','SUPER_ADMIN']}><StaffManager /></ProtectedRoute>} />
+        <Route path="/admin/analytics" element={<ProtectedRoute allowedRoles={['ADMIN','MANAGER','SUPER_ADMIN']}><Analytics /></ProtectedRoute>} />
+        <Route path="/admin/settings" element={<ProtectedRoute allowedRoles={['ADMIN','SUPER_ADMIN']}><AdminSettings /></ProtectedRoute>} />
+        <Route path="/admin/templates" element={<ProtectedRoute allowedRoles={['ADMIN','SUPER_ADMIN']}><TemplateManager /></ProtectedRoute>} />
+        <Route path="/admin/reviews" element={<ProtectedRoute allowedRoles={['ADMIN','MANAGER','SUPER_ADMIN']}><ReviewsManager /></ProtectedRoute>} />
+        <Route path="/admin/coupons" element={<ProtectedRoute allowedRoles={['ADMIN','MANAGER','SUPER_ADMIN']}><CouponsManager /></ProtectedRoute>} />
+        <Route path="/admin/loyalty" element={<ProtectedRoute allowedRoles={['ADMIN','SUPER_ADMIN']}><LoyaltyManager /></ProtectedRoute>} />
 
         <Route path="/waiter" element={<ProtectedRoute allowedRoles={['WAITER','ADMIN','MANAGER','SUPER_ADMIN']}><WaiterDashboard /></ProtectedRoute>} />
         <Route path="/kitchen" element={<ProtectedRoute allowedRoles={['KITCHEN','ADMIN','MANAGER','SUPER_ADMIN']}><KitchenDisplay /></ProtectedRoute>} />

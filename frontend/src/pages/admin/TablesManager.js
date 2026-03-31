@@ -1,12 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import AppShell from '../../layouts/AppShell';
 import api from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Badge } from '../../components/ui/badge';
 import { toast } from 'sonner';
-import { ArrowLeft, Plus, Trash2, QrCode, X } from 'lucide-react';
+import { LayoutDashboard, UtensilsCrossed, ClipboardList, Armchair, UserCog, Settings, BarChart3, Star, Gift, Ticket, Palette, Plus, Trash2, QrCode, X } from 'lucide-react';
+
+const navItems = [
+  { label: 'Dashboard', path: '/admin', icon: LayoutDashboard },
+  { label: 'Menu Manager', path: '/admin/menu', icon: UtensilsCrossed },
+  { label: 'Orders', path: '/admin/orders', icon: ClipboardList },
+  { label: 'Tables', path: '/admin/tables', icon: Armchair },
+  { label: 'Staff', path: '/admin/staff', icon: UserCog },
+  { label: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
+  { label: 'Reviews', path: '/admin/reviews', icon: Star },
+  { label: 'Coupons', path: '/admin/coupons', icon: Ticket },
+  { label: 'Loyalty', path: '/admin/loyalty', icon: Gift },
+  { label: 'Templates', path: '/admin/templates', icon: Palette },
+  { label: 'Settings', path: '/admin/settings', icon: Settings },
+];
 
 const TablesManager = () => {
   const [tables, setTables] = useState([]);
@@ -52,16 +67,12 @@ const TablesManager = () => {
   const sections = [...new Set(tables.map(t => t.section))];
 
   return (
-    <div className="min-h-screen bg-[#0a0f1c]" data-testid="tables-manager-page">
-      <nav className="bg-[#111827] border-b border-[#1e293b] px-6 py-3 flex items-center justify-between sticky top-0 z-50">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={() => navigate('/admin')} className="text-slate-300 hover:text-white hover:bg-[#1e293b]"><ArrowLeft className="h-4 w-4" /></Button>
-          <span className="text-white font-bold">Tables Manager</span>
+    <AppShell role="admin" navItems={navItems} title="Tables" accentColor="emerald" badgeText="Admin">
+      <div className="max-w-6xl mx-auto p-6 space-y-6" data-testid="tables-manager-page">
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-bold text-white">Tables Manager</h1>
+          <Button size="sm" onClick={() => setShowAdd(true)} className="bg-emerald-500 hover:bg-emerald-600" data-testid="add-table-button"><Plus className="h-4 w-4 mr-1" />Add Table</Button>
         </div>
-        <Button size="sm" onClick={() => setShowAdd(true)} className="bg-emerald-500 hover:bg-emerald-600" data-testid="add-table-button"><Plus className="h-4 w-4 mr-1" />Add Table</Button>
-      </nav>
-
-      <div className="max-w-6xl mx-auto p-6 space-y-6">
         {/* QR Modal */}
         {showQR && (
           <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setShowQR(null)}>
@@ -128,7 +139,7 @@ const TablesManager = () => {
           </div>
         ))}
       </div>
-    </div>
+    </AppShell>
   );
 };
 

@@ -1,23 +1,27 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import api from '../../services/api';
+import React from 'react';
+import AppShell from '../../layouts/AppShell';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
-import { Button } from '../../components/ui/button';
-import { Badge } from '../../components/ui/badge';
-import { ArrowLeft, Users } from 'lucide-react';
+import { LayoutDashboard, UtensilsCrossed, ClipboardList, Armchair, UserCog, Settings, BarChart3, Star, Gift, Ticket, Palette, Users } from 'lucide-react';
+
+const navItems = [
+  { label: 'Dashboard', path: '/admin', icon: LayoutDashboard },
+  { label: 'Menu Manager', path: '/admin/menu', icon: UtensilsCrossed },
+  { label: 'Orders', path: '/admin/orders', icon: ClipboardList },
+  { label: 'Tables', path: '/admin/tables', icon: Armchair },
+  { label: 'Staff', path: '/admin/staff', icon: UserCog },
+  { label: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
+  { label: 'Reviews', path: '/admin/reviews', icon: Star },
+  { label: 'Coupons', path: '/admin/coupons', icon: Ticket },
+  { label: 'Loyalty', path: '/admin/loyalty', icon: Gift },
+  { label: 'Templates', path: '/admin/templates', icon: Palette },
+  { label: 'Settings', path: '/admin/settings', icon: Settings },
+];
 
 const StaffManager = () => {
-  const navigate = useNavigate();
-  const roleColors = { ADMIN: 'text-emerald-400', MANAGER: 'text-cyan-400', WAITER: 'text-amber-400', KITCHEN: 'text-violet-400', DELIVERY: 'text-rose-400', CUSTOMER: 'text-slate-400' };
-
   return (
-    <div className="min-h-screen bg-[#0a0f1c]" data-testid="staff-manager-page">
-      <nav className="bg-[#111827] border-b border-[#1e293b] px-6 py-3 flex items-center gap-3 sticky top-0 z-50">
-        <Button variant="ghost" size="sm" onClick={() => navigate('/admin')} className="text-slate-300 hover:text-white hover:bg-[#1e293b]"><ArrowLeft className="h-4 w-4" /></Button>
-        <span className="text-white font-bold">Staff Manager</span>
-      </nav>
-
-      <div className="max-w-4xl mx-auto p-6 space-y-6">
+    <AppShell role="admin" navItems={navItems} title="Staff" accentColor="emerald" badgeText="Admin">
+      <div className="max-w-4xl mx-auto p-6 space-y-6" data-testid="staff-manager-page">
+        <h1 className="text-xl font-bold text-white">Staff Manager</h1>
         <Card className="bg-[#111827] border-[#1e293b]">
           <CardHeader><CardTitle className="text-white text-base flex items-center gap-2"><Users className="h-5 w-5 text-emerald-400" />Team Roles</CardTitle></CardHeader>
           <CardContent className="space-y-3">
@@ -39,7 +43,7 @@ const StaffManager = () => {
         </Card>
         <p className="text-slate-500 text-xs text-center">Staff management with invite links coming soon</p>
       </div>
-    </div>
+    </AppShell>
   );
 };
 

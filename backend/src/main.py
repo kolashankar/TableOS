@@ -17,11 +17,14 @@ from .routes.menu import router as menu_router
 from .routes.orders import router as orders_router
 from .routes.tables import router as tables_router
 from .routes.public import router as public_router
-from .routes.loyalty import router as loyalty_router, coupon_router, review_router
+from .routes.loyalty import loyalty_router, coupon_router, review_router
 from .routes.analytics import router as analytics_router
 from .routes.waiter import router as waiter_router
 from .routes.kitchen import router as kitchen_router
 from .routes.delivery import router as delivery_router
+from .routes.templates import router as templates_router
+from .routes.settings import router as settings_router, notifications_router
+from .routes.ai import router as ai_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -214,6 +217,47 @@ async def seed_database():
     await db.orders.create_index("tenant_id")
     await db.orders.create_index("customer_id")
     await db.dining_tables.create_index("tenant_id")
+    await db.layout_templates.create_index("slug", unique=True)
+
+    # Create Layout Templates
+    templates = [
+        {
+            "id": generate_id(), "name": "Modern Minimal", "slug": "modern-minimal",
+            "description": "Clean, elegant design with smooth animations. Perfect for upscale restaurants and cafes.",
+            "preview_image_url": None,
+            "config": {"layout": "minimal", "hero_style": "full_width", "menu_style": "card_grid", "animation": "fade_up", "font_heading": "Playfair Display", "font_body": "Inter"},
+            "color_presets": [
+                {"name": "Dark Elegant", "colors": {"primary": "#10b981", "secondary": "#6366f1", "accent": "#f59e0b", "background": "#0a0f1c", "surface": "#111827", "text_primary": "#ffffff", "text_secondary": "#94a3b8", "header_bg": "#111827", "footer_bg": "#0a0f1c", "button": "#10b981"}},
+                {"name": "Minimal White", "colors": {"primary": "#1a1a2e", "secondary": "#16213e", "accent": "#e94560", "background": "#ffffff", "surface": "#f8fafc", "text_primary": "#1a1a2e", "text_secondary": "#64748b", "header_bg": "#ffffff", "footer_bg": "#1a1a2e", "button": "#e94560"}},
+                {"name": "Fresh Green", "colors": {"primary": "#059669", "secondary": "#0d9488", "accent": "#f97316", "background": "#ecfdf5", "surface": "#ffffff", "text_primary": "#064e3b", "text_secondary": "#6b7280", "header_bg": "#ffffff", "footer_bg": "#064e3b", "button": "#059669"}},
+            ],
+            "is_active": True, "sort_order": 0, "created_at": "2026-01-01T00:00:00+00:00",
+        },
+        {
+            "id": generate_id(), "name": "Bold Vibrant", "slug": "bold-vibrant",
+            "description": "Eye-catching design with bold colors, 3D card effects, and parallax scrolling. Great for fast-food and trendy spots.",
+            "preview_image_url": None,
+            "config": {"layout": "bold", "hero_style": "parallax", "menu_style": "card_3d", "animation": "stagger_reveal", "font_heading": "Montserrat", "font_body": "Nunito"},
+            "color_presets": [
+                {"name": "Bold Red", "colors": {"primary": "#dc2626", "secondary": "#f97316", "accent": "#facc15", "background": "#1c1917", "surface": "#292524", "text_primary": "#ffffff", "text_secondary": "#a8a29e", "header_bg": "#1c1917", "footer_bg": "#0c0a09", "button": "#dc2626"}},
+                {"name": "Warm Spice", "colors": {"primary": "#ea580c", "secondary": "#d97706", "accent": "#65a30d", "background": "#fffbeb", "surface": "#ffffff", "text_primary": "#451a03", "text_secondary": "#78716c", "header_bg": "#ffffff", "footer_bg": "#451a03", "button": "#ea580c"}},
+                {"name": "Neon Night", "colors": {"primary": "#a855f7", "secondary": "#ec4899", "accent": "#06b6d4", "background": "#0f172a", "surface": "#1e293b", "text_primary": "#f1f5f9", "text_secondary": "#94a3b8", "header_bg": "#0f172a", "footer_bg": "#020617", "button": "#a855f7"}},
+            ],
+            "is_active": True, "sort_order": 1, "created_at": "2026-01-01T00:00:00+00:00",
+        },
+    ]
+    await db.layout_templates.insert_many(templates)
+
+    # Set demo tenant to use first template
+    await db.tenants.update_one(
+        {"id": tenant_id},
+        {"$set": {
+            "layout_template_id": templates[0]["id"],
+            "layout_template_slug": "modern-minimal",
+            "theme_tokens": {"primary": "#10b981", "secondary": "#6366f1", "accent": "#f59e0b", "background": "#0a0f1c", "surface": "#111827", "text_primary": "#ffffff", "text_secondary": "#94a3b8", "header_bg": "#111827", "footer_bg": "#0a0f1c", "button": "#10b981"},
+            "theme_font": "Inter",
+        }}
+    )
 
     logger.info("Database seeded successfully!")
 
@@ -267,3 +311,7 @@ app.include_router(analytics_router, prefix="/api")
 app.include_router(waiter_router, prefix="/api")
 app.include_router(kitchen_router, prefix="/api")
 app.include_router(delivery_router, prefix="/api")
+app.include_router(templates_router, prefix="/api")
+app.include_router(settings_router, prefix="/api")
+app.include_router(notifications_router, prefix="/api")
+app.include_router(ai_router, prefix="/api")
