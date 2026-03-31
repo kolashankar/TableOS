@@ -1,226 +1,149 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update as sql_update
-from typing import List
-import secrets
-import json
+from fastapi import APIRouter, HTTPException, Depends, Query
+from pydantic import BaseModel
+from typing import Optional, List
 from datetime import datetime, timedelta, timezone
+from ..config.database import db
+from ..middleware.auth import get_current_admin, get_current_user, get_current_staff
+from ..services.auth_service import generate_id
+import secrets
 import logging
-
-from ..config.database import get_db
-from ..middleware.auth import get_current_admin, get_current_user
-from ..models.user import User
-from ..models.orders import Order, OrderItem, OrderStatusHistory, OrderStatus
-from ..models.menu import MenuItem
-from ..models.tenant import Tenant
-from ..schemas.order import OrderCreate, OrderResponse, OrderItemResponse
-from ..schemas.auth import MessageResponse
-from ..services.otp_service import otp_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
-def generate_order_number() -> str:
-    """Generate unique order number"""
-    return f"ORD-{secrets.randbelow(10000):04d}"
+class OrderItemCreate(BaseModel):
+    menu_item_id: str
+    quantity: int = 1
+    notes: Optional[str] = None
 
-@router.post("/", response_model=OrderResponse)
-async def create_order(
-    data: OrderCreate,
-    tenant_slug: str,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    """Create new order (all types: dine-in, takeout, delivery)"""
-    
-    # Get tenant
-    tenant_result = await db.execute(
-        select(Tenant).filter(Tenant.slug == tenant_slug)
-    )
-    tenant = tenant_result.scalar_one_or_none()
-    
+class OrderCreate(BaseModel):
+    items: List[OrderItemCreate]
+    type: str = "DINE_IN"
+    table_id: Optional[str] = None
+    guest_name: Optional[str] = None
+    guest_phone: Optional[str] = None
+    delivery_address: Optional[dict] = None
+    payment_method: Optional[str] = "cash"
+    special_instructions: Optional[str] = None
+
+class StatusUpdate(BaseModel):
+    status: str
+
+@router.post("/")
+async def create_order(data: OrderCreate, tenant_slug: str = Query(...), current_user=Depends(get_current_user)):
+    tenant = await db.tenants.find_one({"slug": tenant_slug}, {"_id": 0})
     if not tenant:
         raise HTTPException(status_code=404, detail="Restaurant not found")
-    
-    # Calculate order totals
+
     subtotal = 0
-    order_items_data = []
-    
+    order_items = []
     for item_data in data.items:
-        # Get menu item
-        item_result = await db.execute(
-            select(MenuItem).filter(MenuItem.id == item_data.menu_item_id)
-        )
-        menu_item = item_result.scalar_one_or_none()
-        
+        menu_item = await db.menu_items.find_one({"id": item_data.menu_item_id}, {"_id": 0})
         if not menu_item:
             raise HTTPException(status_code=404, detail=f"Menu item {item_data.menu_item_id} not found")
-        
-        item_total = menu_item.base_price * item_data.quantity
+        item_total = menu_item["base_price"] * item_data.quantity
         subtotal += item_total
-        
-        order_items_data.append({
-            "menu_item_id": menu_item.id,
-            "name": menu_item.name,
+        order_items.append({
+            "menu_item_id": menu_item["id"],
+            "name": menu_item["name"],
             "quantity": item_data.quantity,
-            "unit_price": menu_item.base_price,
+            "unit_price": menu_item["base_price"],
             "total_price": item_total,
-            "notes": item_data.notes
+            "notes": item_data.notes,
+            "status": "pending",
         })
-    
-    # Calculate tax
-    tax_amount = int(subtotal * tenant.tax_rate) if tenant.tax_rate else 0
-    total_amount = subtotal + tax_amount
-    
-    # Create order
-    order = Order(
-        tenant_id=tenant.id,
-        order_number=generate_order_number(),
-        customer_id=current_user.id if current_user.role.value == "CUSTOMER" else None,
-        guest_name=data.guest_name,
-        guest_phone=data.guest_phone,
-        type=data.type,
-        status=OrderStatus.PENDING,
-        table_id=data.table_id,
-        delivery_address=json.dumps(data.delivery_address) if data.delivery_address else None,
-        subtotal=subtotal,
-        tax_amount=tax_amount,
-        total_amount=total_amount,
-        payment_method=data.payment_method,
-        special_instructions=data.special_instructions
-    )
-    
-    # Generate OTP for dine-in orders
+
+    tax_rate = tenant.get("tax_rate", 0)
+    tax_amount = int(subtotal * tax_rate)
+    delivery_fee = tenant.get("delivery_fee", 0) if data.type == "DELIVERY" else 0
+    total_amount = subtotal + tax_amount + delivery_fee
+
+    order = {
+        "id": generate_id(),
+        "tenant_id": tenant["id"],
+        "order_number": f"ORD-{secrets.randbelow(10000):04d}",
+        "customer_id": current_user["id"],
+        "guest_name": data.guest_name,
+        "guest_phone": data.guest_phone,
+        "type": data.type,
+        "status": "PENDING",
+        "table_id": data.table_id,
+        "delivery_address": data.delivery_address,
+        "items": order_items,
+        "subtotal": subtotal,
+        "tax_amount": tax_amount,
+        "delivery_fee": delivery_fee,
+        "total_amount": total_amount,
+        "payment_method": data.payment_method,
+        "payment_status": "PENDING",
+        "special_instructions": data.special_instructions,
+        "assigned_waiter_id": None,
+        "delivery_agent_id": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
     if data.type == "DINE_IN":
-        order.serve_otp = str(secrets.randbelow(9000) + 1000)
-        order.serve_otp_expiry = datetime.now(timezone.utc) + timedelta(hours=2)
-        
-        # Send OTP via SMS (mocked)
-        if data.guest_phone:
-            await otp_service.send_order_sms(
-                data.guest_phone,
-                f"Your order {order.order_number} OTP: {order.serve_otp}"
-            )
-    
-    db.add(order)
-    await db.flush()
-    
-    # Create order items
-    for item_data in order_items_data:
-        order_item = OrderItem(order_id=order.id, **item_data)
-        db.add(order_item)
-    
-    # Create status history
-    history = OrderStatusHistory(
-        order_id=order.id,
-        status="PENDING",
-        note="Order placed"
-    )
-    db.add(history)
-    
-    await db.commit()
-    await db.refresh(order)
-    
-    logger.info(f"✅ Order created: {order.order_number} ({data.type})")
-    
-    return OrderResponse.model_validate(order)
+        order["serve_otp"] = str(secrets.randbelow(9000) + 1000)
 
-@router.get("/", response_model=List[OrderResponse])
+    await db.orders.insert_one(order)
+    order.pop("_id", None)
+    return order
+
+@router.get("/")
 async def list_orders(
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
+    status: Optional[str] = Query(None),
+    type: Optional[str] = Query(None),
+    current_user=Depends(get_current_staff)
 ):
-    """List all orders for tenant"""
-    result = await db.execute(
-        select(Order)
-        .filter(Order.tenant_id == current_user.tenant_id)
-        .order_by(Order.created_at.desc())
-        .limit(50)
-    )
-    orders = result.scalars().all()
-    return [OrderResponse.model_validate(o) for o in orders]
+    query = {"tenant_id": current_user["tenant_id"]}
+    if status:
+        query["status"] = status
+    if type:
+        query["type"] = type
+    orders = await db.orders.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return orders
 
-@router.get("/{order_id}", response_model=OrderResponse)
-async def get_order(
-    order_id: str,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    """Get order details"""
-    result = await db.execute(
-        select(Order).filter(Order.id == order_id)
-    )
-    order = result.scalar_one_or_none()
-    
+@router.get("/my")
+async def my_orders(current_user=Depends(get_current_user)):
+    orders = await db.orders.find(
+        {"customer_id": current_user["id"]}, {"_id": 0}
+    ).sort("created_at", -1).to_list(50)
+    return orders
+
+@router.get("/{order_id}")
+async def get_order(order_id: str, current_user=Depends(get_current_user)):
+    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-    
-    return OrderResponse.model_validate(order)
+    return order
 
 @router.patch("/{order_id}/status")
-async def update_order_status(
-    order_id: str,
-    status: OrderStatus,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Update order status"""
-    
-    await db.execute(
-        sql_update(Order)
-        .where(
-            Order.id == order_id,
-            Order.tenant_id == current_user.tenant_id
-        )
-        .values(status=status)
-    )
-    
-    # Add to history
-    history = OrderStatusHistory(
-        order_id=order_id,
-        status=status.value,
-        note=f"Status updated to {status.value}",
-        changed_by=current_user.id
-    )
-    db.add(history)
-    
-    await db.commit()
-    
-    logger.info(f"✅ Order {order_id} status updated to {status.value}")
-    
-    return MessageResponse(message=f"Order status updated to {status.value}")
+async def update_order_status(order_id: str, data: StatusUpdate, current_user=Depends(get_current_staff)):
+    valid_statuses = ["PENDING", "CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "SERVED", "DELIVERED", "PICKED_UP", "CANCELLED"]
+    if data.status not in valid_statuses:
+        raise HTTPException(status_code=400, detail="Invalid status")
 
-@router.post("/{order_id}/verify-otp")
-async def verify_serve_otp(
-    order_id: str,
-    otp: str,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    """Verify OTP for dine-in order (waiter marks as served)"""
-    
-    result = await db.execute(
-        select(Order).filter(Order.id == order_id)
+    result = await db.orders.update_one(
+        {"id": order_id, "tenant_id": current_user["tenant_id"]},
+        {"$set": {"status": data.status, "updated_at": datetime.now(timezone.utc).isoformat()}}
     )
-    order = result.scalar_one_or_none()
-    
-    if not order:
+    if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Order not found")
-    
-    if order.serve_otp != otp:
-        raise HTTPException(status_code=400, detail="Invalid OTP")
-    
-    if order.serve_otp_expiry < datetime.now(timezone.utc):
-        raise HTTPException(status_code=400, detail="OTP expired")
-    
-    # Mark as served
-    await db.execute(
-        sql_update(Order)
-        .where(Order.id == order_id)
-        .values(status=OrderStatus.SERVED, serve_otp=None)
+    return {"message": f"Order status updated to {data.status}", "success": True}
+
+@router.patch("/{order_id}/assign-waiter")
+async def assign_waiter(order_id: str, waiter_id: str = Query(...), current_user=Depends(get_current_admin)):
+    await db.orders.update_one(
+        {"id": order_id, "tenant_id": current_user["tenant_id"]},
+        {"$set": {"assigned_waiter_id": waiter_id, "updated_at": datetime.now(timezone.utc).isoformat()}}
     )
-    await db.commit()
-    
-    logger.info(f"✅ Order {order.order_number} marked as SERVED")
-    
-    return MessageResponse(message="Order marked as served!")
+    return {"message": "Waiter assigned", "success": True}
+
+@router.patch("/{order_id}/assign-delivery")
+async def assign_delivery(order_id: str, agent_id: str = Query(...), current_user=Depends(get_current_admin)):
+    await db.orders.update_one(
+        {"id": order_id, "tenant_id": current_user["tenant_id"]},
+        {"$set": {"delivery_agent_id": agent_id, "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    return {"message": "Delivery agent assigned", "success": True}

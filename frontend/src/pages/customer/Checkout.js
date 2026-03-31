@@ -1,134 +1,127 @@
-import React, { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import api from '../../services/api';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
+import { Badge } from '../../components/ui/badge';
 import { toast } from 'sonner';
-import api from '../../services/api';
+import { ArrowLeft, CreditCard, Banknote, Wallet } from 'lucide-react';
 
 const Checkout = () => {
   const { slug } = useParams();
-  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const mode = searchParams.get('mode') || 'dine_in';
+  const [cart, setCart] = useState([]);
+  const [form, setForm] = useState({ guest_name: '', guest_phone: '', payment_method: 'cash', special_instructions: '', table_id: '', delivery_address: { line1: '', city: '', pincode: '' } });
   const [loading, setLoading] = useState(false);
-  const [orderType, setOrderType] = useState('DINE_IN');
-  const [formData, setFormData] = useState({
-    guest_name: '',
-    guest_phone: '',
-    delivery_address: '',
-    special_instructions: ''
-  });
+  const [tables, setTables] = useState([]);
+  const navigate = useNavigate();
 
-  const handleSubmit = async (e) => {
+  useEffect(() => {
+    const saved = JSON.parse(localStorage.getItem(`cart_${slug}`) || '[]');
+    setCart(saved);
+    const user = JSON.parse(localStorage.getItem('user') || '{}');
+    if (user.name) setForm(prev => ({ ...prev, guest_name: user.name, guest_phone: user.phone || '' }));
+  }, [slug]);
+
+  const subtotal = cart.reduce((s, c) => s + c.price * c.qty, 0);
+  const tax = Math.round(subtotal * 0.05);
+  const total = subtotal + tax;
+
+  const placeOrder = async (e) => {
     e.preventDefault();
+    if (cart.length === 0) return toast.error('Cart is empty');
     setLoading(true);
-
     try {
-      // Mock order placement
+      const token = localStorage.getItem('access_token');
+      if (!token) { toast.error('Please login first'); navigate('/login'); return; }
+
       const orderData = {
-        type: orderType,
-        items: [], // Would come from cart
-        guest_name: formData.guest_name,
-        guest_phone: formData.guest_phone,
-        delivery_address: orderType === 'DELIVERY' ? { line1: formData.delivery_address } : null,
-        special_instructions: formData.special_instructions,
-        payment_method: 'cash'
+        items: cart.map(c => ({ menu_item_id: c.id, quantity: c.qty })),
+        type: mode.toUpperCase(),
+        guest_name: form.guest_name,
+        guest_phone: form.guest_phone,
+        payment_method: form.payment_method,
+        special_instructions: form.special_instructions,
+        table_id: form.table_id || null,
+        delivery_address: mode === 'delivery' ? form.delivery_address : null,
       };
 
-      const response = await api.post(`/orders?tenant_slug=${slug}`, orderData);
+      const res = await api.post(`/orders/?tenant_slug=${slug}`, orderData);
+      localStorage.removeItem(`cart_${slug}`);
       toast.success('Order placed successfully!');
-      navigate(`/${slug}/order/${response.data.id}`);
-    } catch (error) {
-      toast.error('Failed to place order');
+      navigate(`/${slug}/order/${res.data.id}`);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Failed to place order');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b">
-        <div className="max-w-7xl mx-auto px-4 py-4">
-          <button onClick={() => navigate(-1)} className="text-sm text-teal-600 hover:underline">
-            ← Back to Cart
-          </button>
-          <h1 className="text-2xl font-bold mt-2">Checkout</h1>
-        </div>
-      </div>
+    <div className="min-h-screen bg-[#0a0f1c]" data-testid="checkout-page">
+      <nav className="bg-[#111827] border-b border-[#1e293b] px-4 py-3 flex items-center gap-3 sticky top-0 z-50">
+        <Button variant="ghost" size="sm" onClick={() => navigate(`/${slug}/cart`)} className="text-slate-300 hover:text-white hover:bg-[#1e293b]"><ArrowLeft className="h-4 w-4" /></Button>
+        <span className="text-white font-bold text-sm">Checkout</span>
+        <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30 text-xs">{mode.replace('_', ' ')}</Badge>
+      </nav>
 
-      <div className="max-w-2xl mx-auto px-4 py-8">
-        <Card>
-          <CardHeader>
-            <CardTitle>Order Details</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {/* Order Type */}
-              <div>
-                <label className="block text-sm font-medium mb-2">Order Type</label>
-                <div className="grid grid-cols-3 gap-2">
-                  <Button
-                    type="button"
-                    variant={orderType === 'DINE_IN' ? 'default' : 'outline'}
-                    onClick={() => setOrderType('DINE_IN')}
-                  >
-                    Dine-In
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={orderType === 'TAKEOUT' ? 'default' : 'outline'}
-                    onClick={() => setOrderType('TAKEOUT')}
-                  >
-                    Takeout
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={orderType === 'DELIVERY' ? 'default' : 'outline'}
-                    onClick={() => setOrderType('DELIVERY')}
-                  >
-                    Delivery
-                  </Button>
+      <div className="max-w-2xl mx-auto px-4 py-6">
+        <form onSubmit={placeOrder} className="space-y-4">
+          <Card className="bg-[#111827] border-[#1e293b]">
+            <CardHeader><CardTitle className="text-white text-base">Your Details</CardTitle></CardHeader>
+            <CardContent className="space-y-3">
+              <Input placeholder="Your Name" value={form.guest_name} onChange={e => setForm({...form, guest_name: e.target.value})} required className="bg-[#1e293b] border-[#334155] text-white" data-testid="checkout-name-input" />
+              <Input placeholder="Phone Number" value={form.guest_phone} onChange={e => setForm({...form, guest_phone: e.target.value})} className="bg-[#1e293b] border-[#334155] text-white" data-testid="checkout-phone-input" />
+            </CardContent>
+          </Card>
+
+          {mode === 'delivery' && (
+            <Card className="bg-[#111827] border-[#1e293b]">
+              <CardHeader><CardTitle className="text-white text-base">Delivery Address</CardTitle></CardHeader>
+              <CardContent className="space-y-3">
+                <Input placeholder="Address Line 1" value={form.delivery_address.line1} onChange={e => setForm({...form, delivery_address: {...form.delivery_address, line1: e.target.value}})} required className="bg-[#1e293b] border-[#334155] text-white" data-testid="checkout-address-input" />
+                <div className="grid grid-cols-2 gap-3">
+                  <Input placeholder="City" value={form.delivery_address.city} onChange={e => setForm({...form, delivery_address: {...form.delivery_address, city: e.target.value}})} className="bg-[#1e293b] border-[#334155] text-white" />
+                  <Input placeholder="Pincode" value={form.delivery_address.pincode} onChange={e => setForm({...form, delivery_address: {...form.delivery_address, pincode: e.target.value}})} className="bg-[#1e293b] border-[#334155] text-white" />
                 </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card className="bg-[#111827] border-[#1e293b]">
+            <CardHeader><CardTitle className="text-white text-base">Payment Method</CardTitle></CardHeader>
+            <CardContent>
+              <div className="flex gap-2">
+                {[{ val: 'cash', label: 'Cash', icon: Banknote }, { val: 'upi', label: 'UPI', icon: Wallet }, { val: 'card', label: 'Card', icon: CreditCard }].map(p => (
+                  <Button key={p.val} type="button" onClick={() => setForm({...form, payment_method: p.val})} variant="outline" className={`flex-1 ${form.payment_method === p.val ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300' : 'bg-[#1e293b] border-[#334155] text-slate-400'}`} data-testid={`payment-${p.val}`}>
+                    <p.icon className="h-4 w-4 mr-2" />{p.label}
+                  </Button>
+                ))}
               </div>
+            </CardContent>
+          </Card>
 
-              <Input
-                placeholder="Your Name"
-                value={formData.guest_name}
-                onChange={(e) => setFormData({ ...formData, guest_name: e.target.value })}
-                required
-              />
+          <Input placeholder="Special instructions (optional)" value={form.special_instructions} onChange={e => setForm({...form, special_instructions: e.target.value})} className="bg-[#1e293b] border-[#334155] text-white" data-testid="checkout-instructions-input" />
 
-              <Input
-                placeholder="Phone Number"
-                value={formData.guest_phone}
-                onChange={(e) => setFormData({ ...formData, guest_phone: e.target.value })}
-                required
-              />
+          <Card className="bg-[#111827] border-[#1e293b]" data-testid="checkout-summary">
+            <CardContent className="p-4 space-y-2">
+              {cart.map(c => (
+                <div key={c.id} className="flex justify-between text-slate-300 text-sm"><span>{c.qty}x {c.name}</span><span>Rs. {(c.price * c.qty / 100).toFixed(0)}</span></div>
+              ))}
+              <div className="border-t border-[#1e293b] pt-2 space-y-1">
+                <div className="flex justify-between text-slate-300 text-sm"><span>Subtotal</span><span>Rs. {(subtotal / 100).toFixed(0)}</span></div>
+                <div className="flex justify-between text-slate-300 text-sm"><span>Tax (5%)</span><span>Rs. {(tax / 100).toFixed(0)}</span></div>
+                <div className="flex justify-between text-white font-bold"><span>Total</span><span className="text-emerald-400">Rs. {(total / 100).toFixed(0)}</span></div>
+              </div>
+            </CardContent>
+          </Card>
 
-              {orderType === 'DELIVERY' && (
-                <textarea
-                  placeholder="Delivery Address"
-                  value={formData.delivery_address}
-                  onChange={(e) => setFormData({ ...formData, delivery_address: e.target.value })}
-                  className="w-full p-3 border rounded-md"
-                  rows="3"
-                  required
-                />
-              )}
-
-              <textarea
-                placeholder="Special Instructions (optional)"
-                value={formData.special_instructions}
-                onChange={(e) => setFormData({ ...formData, special_instructions: e.target.value })}
-                className="w-full p-3 border rounded-md"
-                rows="2"
-              />
-
-              <Button type="submit" className="w-full" size="lg" disabled={loading}>
-                {loading ? 'Placing Order...' : 'Place Order'}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+          <Button type="submit" disabled={loading || cart.length === 0} className="w-full bg-emerald-500 hover:bg-emerald-600 h-12 text-base" data-testid="place-order-button">
+            {loading ? 'Placing Order...' : `Place Order - Rs. ${(total / 100).toFixed(0)}`}
+          </Button>
+        </form>
       </div>
     </div>
   );

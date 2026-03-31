@@ -1,77 +1,84 @@
-import React, { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
-import { Card, CardContent } from '../../components/ui/card';
-import { toast } from 'sonner';
+import { ArrowLeft, Minus, Plus, Trash2, ShoppingBag } from 'lucide-react';
 
 const Cart = () => {
   const { slug } = useParams();
-  const navigate = useNavigate();
   const [cart, setCart] = useState([]);
+  const navigate = useNavigate();
 
-  const removeItem = (index) => {
-    const newCart = [...cart];
-    newCart.splice(index, 1);
-    setCart(newCart);
-    toast.success('Item removed from cart');
-  };
+  useEffect(() => {
+    const saved = JSON.parse(localStorage.getItem(`cart_${slug}`) || '[]');
+    setCart(saved);
+  }, [slug]);
 
-  const calculateTotal = () => {
-    return cart.reduce((sum, item) => sum + item.base_price, 0);
-  };
+  const save = (updated) => { setCart(updated); localStorage.setItem(`cart_${slug}`, JSON.stringify(updated)); };
+  const updateQty = (id, delta) => save(cart.map(c => c.id === id ? { ...c, qty: Math.max(0, c.qty + delta) } : c).filter(c => c.qty > 0));
+  const removeItem = (id) => save(cart.filter(c => c.id !== id));
+  const clearCart = () => save([]);
+
+  const subtotal = cart.reduce((s, c) => s + c.price * c.qty, 0);
+  const tax = Math.round(subtotal * 0.05);
+  const total = subtotal + tax;
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b">
-        <div className="max-w-7xl mx-auto px-4 py-4">
-          <button onClick={() => navigate(-1)} className="text-sm text-teal-600 hover:underline">
-            ← Back to Menu
-          </button>
-          <h1 className="text-2xl font-bold mt-2">Your Cart</h1>
+    <div className="min-h-screen bg-[#0a0f1c]" data-testid="cart-page">
+      <nav className="bg-[#111827] border-b border-[#1e293b] px-4 py-3 flex items-center justify-between sticky top-0 z-50">
+        <div className="flex items-center gap-3">
+          <Button variant="ghost" size="sm" onClick={() => navigate(`/${slug}/menu`)} className="text-slate-300 hover:text-white hover:bg-[#1e293b]"><ArrowLeft className="h-4 w-4" /></Button>
+          <span className="text-white font-bold text-sm">Your Cart</span>
         </div>
-      </div>
+        {cart.length > 0 && <Button variant="ghost" size="sm" onClick={clearCart} className="text-red-400 hover:text-red-300 text-xs" data-testid="clear-cart-button">Clear All</Button>}
+      </nav>
 
-      <div className="max-w-4xl mx-auto px-4 py-8">
+      <div className="max-w-2xl mx-auto px-4 py-6 space-y-4">
         {cart.length === 0 ? (
-          <Card>
-            <CardContent className="p-12 text-center">
-              <p className="text-gray-500 mb-4">Your cart is empty</p>
-              <Button onClick={() => navigate(`/${slug}/menu`)}>Browse Menu</Button>
-            </CardContent>
-          </Card>
+          <div className="text-center py-16">
+            <ShoppingBag className="h-12 w-12 text-slate-600 mx-auto mb-4" />
+            <p className="text-slate-400 text-lg">Your cart is empty</p>
+            <Button onClick={() => navigate(`/${slug}/menu`)} className="mt-4 bg-emerald-500 hover:bg-emerald-600" data-testid="browse-menu-button">Browse Menu</Button>
+          </div>
         ) : (
-          <div className="space-y-4">
-            {cart.map((item, index) => (
-              <Card key={index}>
-                <CardContent className="p-4 flex justify-between items-center">
-                  <div>
-                    <h3 className="font-bold">{item.name}</h3>
-                    <p className="text-sm text-gray-600">{item.description}</p>
-                    <p className="text-teal-600 font-bold mt-1">
-                      ₹{(item.base_price / 100).toFixed(2)}
-                    </p>
-                  </div>
-                  <Button onClick={() => removeItem(index)} variant="outline" size="sm">
-                    Remove
-                  </Button>
-                </CardContent>
-              </Card>
-            ))}
+          <>
+            <div className="space-y-2">
+              {cart.map(item => (
+                <Card key={item.id} className="bg-[#111827] border-[#1e293b]" data-testid={`cart-item-${item.id}`}>
+                  <CardContent className="p-4 flex items-center justify-between">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-2 h-2 rounded-full ${item.is_veg ? 'bg-green-400' : 'bg-red-400'}`} />
+                        <span className="text-white text-sm font-medium">{item.name}</span>
+                      </div>
+                      <p className="text-emerald-400 text-sm mt-1">Rs. {(item.price / 100).toFixed(0)} each</p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-1">
+                        <button onClick={() => updateQty(item.id, -1)} className="w-7 h-7 rounded bg-[#1e293b] text-white flex items-center justify-center hover:bg-[#334155]" data-testid={`cart-decrease-${item.id}`}><Minus className="h-3 w-3" /></button>
+                        <span className="text-white font-bold text-sm w-6 text-center">{item.qty}</span>
+                        <button onClick={() => updateQty(item.id, 1)} className="w-7 h-7 rounded bg-[#1e293b] text-white flex items-center justify-center hover:bg-[#334155]" data-testid={`cart-increase-${item.id}`}><Plus className="h-3 w-3" /></button>
+                      </div>
+                      <span className="text-white font-semibold text-sm w-16 text-right">Rs. {(item.price * item.qty / 100).toFixed(0)}</span>
+                      <button onClick={() => removeItem(item.id)} className="text-red-400 hover:text-red-300" data-testid={`cart-remove-${item.id}`}><Trash2 className="h-4 w-4" /></button>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
 
-            <Card>
-              <CardContent className="p-6">
-                <div className="flex justify-between items-center mb-4">
-                  <span className="text-lg">Subtotal:</span>
-                  <span className="text-2xl font-bold text-teal-600">
-                    ₹{(calculateTotal() / 100).toFixed(2)}
-                  </span>
-                </div>
-                <Button onClick={() => navigate(`/${slug}/checkout`)} className="w-full" size="lg">
-                  Proceed to Checkout
-                </Button>
+            <Card className="bg-[#111827] border-[#1e293b]" data-testid="cart-summary">
+              <CardContent className="p-4 space-y-2">
+                <div className="flex justify-between text-slate-300 text-sm"><span>Subtotal</span><span>Rs. {(subtotal / 100).toFixed(0)}</span></div>
+                <div className="flex justify-between text-slate-300 text-sm"><span>GST (5%)</span><span>Rs. {(tax / 100).toFixed(0)}</span></div>
+                <div className="border-t border-[#1e293b] pt-2 flex justify-between text-white font-bold"><span>Total</span><span className="text-emerald-400">Rs. {(total / 100).toFixed(0)}</span></div>
               </CardContent>
             </Card>
-          </div>
+
+            <Button onClick={() => navigate(`/${slug}/checkout`)} className="w-full bg-emerald-500 hover:bg-emerald-600 h-12 text-base" data-testid="proceed-to-checkout-button">
+              Proceed to Checkout &middot; Rs. {(total / 100).toFixed(0)}
+            </Button>
+          </>
         )}
       </div>
     </div>

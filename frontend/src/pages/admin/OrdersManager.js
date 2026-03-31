@@ -1,133 +1,120 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
-import { Card, CardContent } from '../../components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { Badge } from '../../components/ui/badge';
 import { toast } from 'sonner';
+import { ArrowLeft, Clock, ChefHat, CheckCircle, XCircle, RefreshCw } from 'lucide-react';
+
+const statusColors = {
+  PENDING: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+  CONFIRMED: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
+  PREPARING: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
+  READY: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+  SERVED: 'bg-green-500/20 text-green-300 border-green-500/30',
+  OUT_FOR_DELIVERY: 'bg-violet-500/20 text-violet-300 border-violet-500/30',
+  DELIVERED: 'bg-green-500/20 text-green-300 border-green-500/30',
+  PICKED_UP: 'bg-green-500/20 text-green-300 border-green-500/30',
+  CANCELLED: 'bg-red-500/20 text-red-300 border-red-500/30',
+};
+
+const nextStatus = {
+  PENDING: 'CONFIRMED',
+  CONFIRMED: 'PREPARING',
+  PREPARING: 'READY',
+  READY: 'SERVED',
+};
 
 const OrdersManager = () => {
   const [orders, setOrders] = useState([]);
+  const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
 
-  useEffect(() => {
-    fetchOrders();
-  }, []);
+  useEffect(() => { fetchOrders(); }, [filter]);
 
   const fetchOrders = async () => {
     try {
-      const response = await api.get('/orders');
-      setOrders(response.data);
-    } catch (error) {
-      console.error('Error fetching orders:', error);
-    } finally {
-      setLoading(false);
-    }
+      const params = filter ? { status: filter } : {};
+      const res = await api.get('/orders', { params });
+      setOrders(res.data);
+    } catch (e) { console.error(e); } finally { setLoading(false); }
   };
 
-  const updateOrderStatus = async (orderId, status) => {
+  const updateStatus = async (orderId, status) => {
     try {
-      await api.patch(`/orders/${orderId}/status`, null, { params: { status } });
+      await api.patch(`/orders/${orderId}/status`, { status });
       toast.success(`Order updated to ${status}`);
       fetchOrders();
-    } catch (error) {
-      toast.error('Failed to update order');
-    }
+    } catch (e) { toast.error('Failed to update'); }
   };
 
-  const getStatusColor = (status) => {
-    const colors = {
-      PENDING: 'bg-yellow-100 text-yellow-800',
-      CONFIRMED: 'bg-blue-100 text-blue-800',
-      PREPARING: 'bg-purple-100 text-purple-800',
-      READY: 'bg-green-100 text-green-800',
-      SERVED: 'bg-green-600 text-white',
-      DELIVERED: 'bg-green-600 text-white',
-      CANCELLED: 'bg-red-100 text-red-800',
-    };
-    return colors[status] || 'bg-gray-100 text-gray-800';
+  const cancelOrder = async (orderId) => {
+    await updateStatus(orderId, 'CANCELLED');
   };
 
-  const getTypeColor = (type) => {
-    const colors = {
-      DINE_IN: 'bg-teal-100 text-teal-800',
-      TAKEOUT: 'bg-blue-100 text-blue-800',
-      DELIVERY: 'bg-orange-100 text-orange-800',
-    };
-    return colors[type] || 'bg-gray-100 text-gray-800';
-  };
+  const filters = ['', 'PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'SERVED', 'DELIVERED', 'CANCELLED'];
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b">
-        <div className="max-w-7xl mx-auto px-4 py-4">
-          <Link to="/admin" className="text-sm text-teal-600 hover:underline mb-2 inline-block">
-            ← Back to Dashboard
-          </Link>
-          <h1 className="text-2xl font-bold text-gray-900">Orders Management</h1>
+    <div className="min-h-screen bg-[#0a0f1c]" data-testid="orders-manager-page">
+      <nav className="bg-[#111827] border-b border-[#1e293b] px-6 py-3 flex items-center justify-between sticky top-0 z-50">
+        <div className="flex items-center gap-3">
+          <Button variant="ghost" size="sm" onClick={() => navigate('/admin')} className="text-slate-300 hover:text-white hover:bg-[#1e293b]"><ArrowLeft className="h-4 w-4" /></Button>
+          <span className="text-white font-bold">Orders Manager</span>
         </div>
-      </div>
+        <Button variant="ghost" size="sm" onClick={fetchOrders} className="text-slate-300 hover:text-white" data-testid="refresh-orders"><RefreshCw className="h-4 w-4" /></Button>
+      </nav>
 
-      <div className="max-w-7xl mx-auto p-8">
-        {loading ? (
-          <div>Loading orders...</div>
-        ) : orders.length === 0 ? (
-          <Card>
-            <CardContent className="p-12 text-center">
-              <p className="text-gray-500">No orders yet</p>
-            </CardContent>
-          </Card>
+      <div className="max-w-6xl mx-auto p-6 space-y-4">
+        <div className="flex gap-2 flex-wrap">
+          {filters.map(f => (
+            <Badge key={f || 'all'} onClick={() => setFilter(f)} className={`cursor-pointer ${filter === f ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-[#1e293b] text-slate-400 border-[#334155] hover:text-white'}`} data-testid={`filter-${f || 'all'}`}>
+              {f || 'All'}
+            </Badge>
+          ))}
+        </div>
+
+        {loading ? <p className="text-slate-400">Loading...</p> : orders.length === 0 ? (
+          <div className="text-center py-16">
+            <p className="text-slate-400 text-lg">No orders yet</p>
+            <p className="text-slate-500 text-sm mt-2">Orders will appear here when customers place them</p>
+          </div>
         ) : (
-          <div className="space-y-4">
-            {orders.map((order) => (
-              <Card key={order.id} data-testid={`order-${order.id}`}>
-                <CardContent className="p-6">
-                  <div className="flex justify-between items-start">
+          <div className="space-y-3">
+            {orders.map(order => (
+              <Card key={order.id} className="bg-[#111827] border-[#1e293b]" data-testid={`order-card-${order.id}`}>
+                <CardContent className="p-4">
+                  <div className="flex items-start justify-between mb-3">
                     <div>
-                      <div className="flex items-center gap-3 mb-2">
-                        <h3 className="text-lg font-bold">{order.order_number}</h3>
-                        <Badge className={getTypeColor(order.type)}>
-                          {order.type.replace('_', ' ')}
-                        </Badge>
-                        <Badge className={getStatusColor(order.status)}>
-                          {order.status}
-                        </Badge>
-                      </div>
-                      <p className="text-sm text-gray-600">
-                        {new Date(order.created_at).toLocaleString()}
-                      </p>
-                      <div className="mt-2">
-                        <p className="text-2xl font-bold text-teal-600">
-                          ₹{(order.total_amount / 100).toFixed(2)}
-                        </p>
-                      </div>
+                      <p className="text-white font-semibold">{order.order_number}</p>
+                      <p className="text-slate-400 text-xs">{order.type.replace('_', ' ')} &middot; {new Date(order.created_at).toLocaleString()}</p>
                     </div>
-                    <div className="flex flex-col gap-2">
-                      {order.status === 'PENDING' && (
-                        <Button
-                          size="sm"
-                          onClick={() => updateOrderStatus(order.id, 'CONFIRMED')}
-                        >
-                          Confirm
-                        </Button>
-                      )}
-                      {order.status === 'CONFIRMED' && (
-                        <Button
-                          size="sm"
-                          onClick={() => updateOrderStatus(order.id, 'PREPARING')}
-                        >
-                          Start Preparing
-                        </Button>
-                      )}
-                      {order.status === 'PREPARING' && (
-                        <Button
-                          size="sm"
-                          onClick={() => updateOrderStatus(order.id, 'READY')}
-                        >
-                          Mark Ready
-                        </Button>
-                      )}
+                    <div className="flex items-center gap-2">
+                      <Badge className={statusColors[order.status] || 'bg-[#1e293b] text-slate-400'}>{order.status}</Badge>
+                      <span className="text-emerald-400 font-bold">Rs. {(order.total_amount / 100).toFixed(0)}</span>
                     </div>
+                  </div>
+                  <div className="mb-3">
+                    {(order.items || []).map((item, idx) => (
+                      <div key={idx} className="flex justify-between text-sm text-slate-300 py-0.5">
+                        <span>{item.quantity}x {item.name}</span>
+                        <span className="text-slate-400">Rs. {(item.total_price / 100).toFixed(0)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {order.guest_name && <p className="text-slate-400 text-xs mb-2">Guest: {order.guest_name}</p>}
+                  <div className="flex gap-2">
+                    {nextStatus[order.status] && (
+                      <Button size="sm" onClick={() => updateStatus(order.id, nextStatus[order.status])} className="bg-emerald-500 hover:bg-emerald-600" data-testid={`advance-order-${order.id}`}>
+                        <CheckCircle className="h-3 w-3 mr-1" /> {nextStatus[order.status]}
+                      </Button>
+                    )}
+                    {!['CANCELLED', 'SERVED', 'DELIVERED', 'PICKED_UP'].includes(order.status) && (
+                      <Button size="sm" variant="outline" onClick={() => cancelOrder(order.id)} className="border-red-500/30 text-red-400 hover:bg-red-500/10" data-testid={`cancel-order-${order.id}`}>
+                        <XCircle className="h-3 w-3 mr-1" /> Cancel
+                      </Button>
+                    )}
                   </div>
                 </CardContent>
               </Card>

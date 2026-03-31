@@ -1,195 +1,133 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update as sql_update, delete
-from typing import List, Optional
+from fastapi import APIRouter, HTTPException, Depends, Query
+from pydantic import BaseModel
+from typing import Optional, List
+from datetime import datetime, timezone
+from ..config.database import db
+from ..middleware.auth import get_current_admin
+from ..services.auth_service import generate_id
 import json
 import logging
-
-from ..config.database import get_db
-from ..middleware.auth import get_current_admin
-from ..models.user import User
-from ..models.menu import MenuCategory, MenuItem
-from ..schemas.menu import (
-    MenuCategoryCreate, MenuCategoryResponse,
-    MenuItemCreate, MenuItemUpdate, MenuItemResponse
-)
-from ..schemas.auth import MessageResponse
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/menu", tags=["Menu Management"])
 
-# Categories
-@router.get("/categories", response_model=List[MenuCategoryResponse])
-async def list_categories(
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """List all menu categories"""
-    result = await db.execute(
-        select(MenuCategory)
-        .filter(MenuCategory.tenant_id == current_user.tenant_id)
-        .order_by(MenuCategory.sort_order)
-    )
-    categories = result.scalars().all()
-    return [MenuCategoryResponse.model_validate(c) for c in categories]
+class CategoryCreate(BaseModel):
+    name: str
+    description: Optional[str] = ""
+    sort_order: int = 0
 
-@router.post("/categories", response_model=MenuCategoryResponse)
-async def create_category(
-    data: MenuCategoryCreate,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Create menu category"""
-    category = MenuCategory(
-        tenant_id=current_user.tenant_id,
-        **data.model_dump()
-    )
-    db.add(category)
-    await db.commit()
-    await db.refresh(category)
-    logger.info(f"✅ Category created: {category.name}")
-    return MenuCategoryResponse.model_validate(category)
+class ItemCreate(BaseModel):
+    name: str
+    description: Optional[str] = ""
+    category_id: str
+    base_price: int
+    fulfillment_types: List[str] = ["dine_in", "takeout", "delivery"]
+    is_veg: bool = False
+    is_available: bool = True
+    preparation_mins: int = 15
+    image_url: Optional[str] = None
+
+class ItemUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    category_id: Optional[str] = None
+    base_price: Optional[int] = None
+    fulfillment_types: Optional[List[str]] = None
+    is_veg: Optional[bool] = None
+    is_available: Optional[bool] = None
+    preparation_mins: Optional[int] = None
+    image_url: Optional[str] = None
+
+@router.get("/categories")
+async def list_categories(current_user=Depends(get_current_admin)):
+    cats = await db.menu_categories.find(
+        {"tenant_id": current_user["tenant_id"]}, {"_id": 0}
+    ).sort("sort_order", 1).to_list(500)
+    return cats
+
+@router.post("/categories")
+async def create_category(data: CategoryCreate, current_user=Depends(get_current_admin)):
+    cat = {
+        "id": generate_id(),
+        "tenant_id": current_user["tenant_id"],
+        "name": data.name,
+        "description": data.description,
+        "sort_order": data.sort_order,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.menu_categories.insert_one(cat)
+    cat.pop("_id", None)
+    return cat
 
 @router.delete("/categories/{category_id}")
-async def delete_category(
-    category_id: str,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Delete category"""
-    await db.execute(
-        delete(MenuCategory).where(
-            MenuCategory.id == category_id,
-            MenuCategory.tenant_id == current_user.tenant_id
-        )
-    )
-    await db.commit()
-    return MessageResponse(message="Category deleted")
+async def delete_category(category_id: str, current_user=Depends(get_current_admin)):
+    await db.menu_categories.delete_one({"id": category_id, "tenant_id": current_user["tenant_id"]})
+    return {"message": "Category deleted", "success": True}
 
-# Menu Items
-@router.get("/items", response_model=List[MenuItemResponse])
-async def list_items(
-    category_id: Optional[str] = Query(None),
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """List menu items"""
-    query = select(MenuItem).filter(MenuItem.tenant_id == current_user.tenant_id)
-    
+@router.get("/items")
+async def list_items(category_id: Optional[str] = Query(None), current_user=Depends(get_current_admin)):
+    query = {"tenant_id": current_user["tenant_id"]}
     if category_id:
-        query = query.filter(MenuItem.category_id == category_id)
-    
-    result = await db.execute(query.order_by(MenuItem.sort_order))
-    items = result.scalars().all()
-    return [MenuItemResponse.model_validate(i) for i in items]
+        query["category_id"] = category_id
+    items = await db.menu_items.find(query, {"_id": 0}).sort("sort_order", 1).to_list(1000)
+    return items
 
-@router.post("/items", response_model=MenuItemResponse)
-async def create_item(
-    data: MenuItemCreate,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Create menu item with fulfillment types"""
-    # SQLite doesn't support ARRAY, so store as JSON string
-    item = MenuItem(
-        tenant_id=current_user.tenant_id,
-        name=data.name,
-        description=data.description,
-        category_id=data.category_id,
-        base_price=data.base_price,
-        fulfillment_types=json.dumps(data.fulfillment_types),  # Store as JSON string
-        is_veg=data.is_veg,
-        is_available=data.is_available,
-        preparation_mins=data.preparation_mins
-    )
-    db.add(item)
-    await db.commit()
-    await db.refresh(item)
-    logger.info(f"✅ Menu item created: {item.name} (fulfillment: {data.fulfillment_types})")
-    return MenuItemResponse.model_validate(item)
+@router.post("/items")
+async def create_item(data: ItemCreate, current_user=Depends(get_current_admin)):
+    item = {
+        "id": generate_id(),
+        "tenant_id": current_user["tenant_id"],
+        "name": data.name,
+        "description": data.description,
+        "category_id": data.category_id,
+        "base_price": data.base_price,
+        "fulfillment_types": data.fulfillment_types,
+        "is_veg": data.is_veg,
+        "is_available": data.is_available,
+        "preparation_mins": data.preparation_mins,
+        "image_url": data.image_url,
+        "sort_order": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.menu_items.insert_one(item)
+    item.pop("_id", None)
+    return item
 
-@router.patch("/items/{item_id}", response_model=MenuItemResponse)
-async def update_item(
-    item_id: str,
-    data: MenuItemUpdate,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Update menu item"""
-    result = await db.execute(
-        select(MenuItem).filter(
-            MenuItem.id == item_id,
-            MenuItem.tenant_id == current_user.tenant_id
-        )
+@router.patch("/items/{item_id}")
+async def update_item(item_id: str, data: ItemUpdate, current_user=Depends(get_current_admin)):
+    update_data = {k: v for k, v in data.model_dump(exclude_unset=True).items()}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No data to update")
+    update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    result = await db.menu_items.update_one(
+        {"id": item_id, "tenant_id": current_user["tenant_id"]},
+        {"$set": update_data}
     )
-    item = result.scalar_one_or_none()
-    
-    if not item:
+    if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Item not found")
-    
-    update_data = data.model_dump(exclude_unset=True)
-    if 'fulfillment_types' in update_data:
-        update_data['fulfillment_types'] = json.dumps(update_data['fulfillment_types'])
-    
-    for key, value in update_data.items():
-        setattr(item, key, value)
-    
-    await db.commit()
-    await db.refresh(item)
-    return MenuItemResponse.model_validate(item)
+    item = await db.menu_items.find_one({"id": item_id}, {"_id": 0})
+    return item
 
 @router.delete("/items/{item_id}")
-async def delete_item(
-    item_id: str,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Delete menu item"""
-    await db.execute(
-        delete(MenuItem).where(
-            MenuItem.id == item_id,
-            MenuItem.tenant_id == current_user.tenant_id
-        )
-    )
-    await db.commit()
-    return MessageResponse(message="Item deleted")
+async def delete_item(item_id: str, current_user=Depends(get_current_admin)):
+    await db.menu_items.delete_one({"id": item_id, "tenant_id": current_user["tenant_id"]})
+    return {"message": "Item deleted", "success": True}
 
-# Public Menu API
-@router.get("/public/{tenant_slug}", response_model=List[MenuItemResponse])
-async def get_public_menu(
-    tenant_slug: str,
-    mode: Optional[str] = Query("dine_in"),
-    db: AsyncSession = Depends(get_db)
-):
-    """Get public menu filtered by order mode"""
-    from ..models.tenant import Tenant
-    
-    # Get tenant
-    tenant_result = await db.execute(
-        select(Tenant).filter(Tenant.slug == tenant_slug)
-    )
-    tenant = tenant_result.scalar_one_or_none()
-    
+@router.get("/public/{tenant_slug}")
+async def get_public_menu(tenant_slug: str, mode: Optional[str] = Query("dine_in")):
+    tenant = await db.tenants.find_one({"slug": tenant_slug}, {"_id": 0})
     if not tenant:
         raise HTTPException(status_code=404, detail="Restaurant not found")
-    
-    # Get menu items
-    result = await db.execute(
-        select(MenuItem).filter(
-            MenuItem.tenant_id == tenant.id,
-            MenuItem.is_available == True
-        )
-    )
-    items = result.scalars().all()
-    
-    # Filter by fulfillment type
-    filtered_items = []
-    for item in items:
-        try:
-            fulfillment = json.loads(item.fulfillment_types) if isinstance(item.fulfillment_types, str) else item.fulfillment_types
-            if mode in fulfillment:
-                filtered_items.append(item)
-        except:
-            filtered_items.append(item)
-    
-    return [MenuItemResponse.model_validate(i) for i in filtered_items]
+
+    items = await db.menu_items.find(
+        {"tenant_id": tenant["id"], "is_available": True}, {"_id": 0}
+    ).to_list(1000)
+
+    if mode:
+        items = [i for i in items if mode in i.get("fulfillment_types", [])]
+
+    categories = await db.menu_categories.find(
+        {"tenant_id": tenant["id"]}, {"_id": 0}
+    ).sort("sort_order", 1).to_list(500)
+
+    return {"categories": categories, "items": items, "tenant": tenant.get("business_name")}

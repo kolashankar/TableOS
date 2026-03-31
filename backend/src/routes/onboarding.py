@@ -1,139 +1,70 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-from typing import Optional, Dict, List
+from fastapi import APIRouter, HTTPException, Depends
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime, timezone
+from ..config.database import db
+from ..middleware.auth import get_current_user
+from ..services.auth_service import generate_id, hash_password
 import logging
-import uuid
-
-from ..config.database import get_db
-from ..middleware.auth import get_current_user, get_current_admin
-from ..models.user import User
-from ..models.tenant import Tenant, Plan, LayoutTemplate
-from ..schemas.tenant import TenantCreate, TenantUpdate, TenantResponse, PlanResponse, LayoutTemplateResponse
-from ..schemas.auth import MessageResponse
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/onboarding", tags=["Onboarding"])
 
-@router.get("/plans", response_model=List[PlanResponse])
-async def get_available_plans(db: AsyncSession = Depends(get_db)):
-    """Get available subscription plans"""
-    result = await db.execute(select(Plan).filter(Plan.is_active == True))
-    plans = result.scalars().all()
-    return [PlanResponse.model_validate(p) for p in plans]
+class OnboardingData(BaseModel):
+    business_name: str
+    slug: str
+    tagline: Optional[str] = ""
+    description: Optional[str] = ""
+    business_type: str = "restaurant"
+    phone: Optional[str] = ""
+    email: Optional[str] = ""
+    address: Optional[str] = ""
+    dine_in_enabled: bool = True
+    takeout_enabled: bool = True
+    delivery_enabled: bool = True
 
-@router.get("/templates", response_model=List[LayoutTemplateResponse])
-async def get_available_templates(db: AsyncSession = Depends(get_db)):
-    """Get available layout templates"""
-    result = await db.execute(
-        select(LayoutTemplate)
-        .filter(LayoutTemplate.is_active == True)
-        .order_by(LayoutTemplate.sort_order)
-    )
-    templates = result.scalars().all()
-    return [LayoutTemplateResponse.model_validate(t) for t in templates]
-
-@router.post("/tenant", response_model=TenantResponse)
-async def create_tenant(
-    data: TenantCreate,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    """Create new tenant (Step 2 of onboarding)"""
-    
-    # Check if slug is available
-    existing = await db.execute(select(Tenant).filter(Tenant.slug == data.slug))
-    if existing.scalar_one_or_none():
+@router.post("/create-tenant")
+async def create_tenant(data: OnboardingData, current_user=Depends(get_current_user)):
+    existing = await db.tenants.find_one({"slug": data.slug}, {"_id": 0})
+    if existing:
         raise HTTPException(status_code=400, detail="Slug already taken")
-    
-    # Create tenant
-    tenant = Tenant(
-        slug=data.slug,
-        business_name=data.business_name,
-        business_type=data.business_type,
-        email=data.email,
-        phone=data.phone,
-        status="onboarding"
-    )
-    db.add(tenant)
-    await db.commit()
-    await db.refresh(tenant)
-    
-    # Update user with tenant_id
-    from sqlalchemy import update as sql_update
-    await db.execute(
-        sql_update(User)
-        .where(User.id == current_user.id)
-        .values(tenant_id=tenant.id)
-    )
-    await db.commit()
-    
-    logger.info(f"✅ Tenant created: {tenant.slug}")
-    return TenantResponse.model_validate(tenant)
 
-@router.patch("/tenant/{tenant_id}", response_model=TenantResponse)
-async def update_tenant(
-    tenant_id: str,
-    data: TenantUpdate,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Update tenant details (Steps 3-7 of onboarding)"""
-    
-    result = await db.execute(select(Tenant).filter(Tenant.id == tenant_id))
-    tenant = result.scalar_one_or_none()
-    
-    if not tenant:
-        raise HTTPException(status_code=404, detail="Tenant not found")
-    
-    # Update fields
-    update_data = data.model_dump(exclude_unset=True)
-    for key, value in update_data.items():
-        setattr(tenant, key, value)
-    
-    await db.commit()
-    await db.refresh(tenant)
-    
-    logger.info(f"✅ Tenant updated: {tenant.slug}")
-    return TenantResponse.model_validate(tenant)
-
-@router.post("/tenant/{tenant_id}/complete")
-async def complete_onboarding(
-    tenant_id: str,
-    plan_id: str,
-    current_user: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Complete onboarding and activate tenant (Step 8)"""
-    
-    from sqlalchemy import update as sql_update
-    
-    # Update tenant status to active
-    await db.execute(
-        sql_update(Tenant)
-        .where(Tenant.id == tenant_id)
-        .values(status="active", plan_id=plan_id)
-    )
-    await db.commit()
-    
-    logger.info(f"🎉 Tenant onboarding complete: {tenant_id}")
-    return MessageResponse(message="Onboarding completed successfully!")
-
-@router.post("/upload")
-async def upload_file(
-    file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user)
-):
-    """Upload file (logo, banner) - Mock implementation"""
-    
-    # Mock file upload - in production, upload to R2/S3
-    file_id = str(uuid.uuid4())
-    file_url = f"/uploads/{file_id}_{file.filename}"
-    
-    logger.info(f"📤 [MOCK] File uploaded: {file.filename}")
-    
-    return {
-        "success": True,
-        "url": file_url,
-        "filename": file.filename
+    tenant = {
+        "id": generate_id(),
+        "slug": data.slug,
+        "business_name": data.business_name,
+        "tagline": data.tagline,
+        "description": data.description,
+        "business_type": data.business_type,
+        "phone": data.phone,
+        "email": data.email,
+        "address": data.address,
+        "dine_in_enabled": data.dine_in_enabled,
+        "takeout_enabled": data.takeout_enabled,
+        "delivery_enabled": data.delivery_enabled,
+        "tax_rate": 0.05,
+        "delivery_fee": 4000,
+        "estimated_delivery_mins": 45,
+        "km_radius": 5.0,
+        "cash_enabled": True,
+        "status": "active",
+        "logo_url": None,
+        "banner_url": None,
+        "theme_tokens": None,
+        "operating_hours": {
+            "monday": {"open": "09:00", "close": "22:00", "closed": False},
+            "tuesday": {"open": "09:00", "close": "22:00", "closed": False},
+            "wednesday": {"open": "09:00", "close": "22:00", "closed": False},
+            "thursday": {"open": "09:00", "close": "22:00", "closed": False},
+            "friday": {"open": "09:00", "close": "23:00", "closed": False},
+            "saturday": {"open": "10:00", "close": "23:00", "closed": False},
+            "sunday": {"open": "10:00", "close": "22:00", "closed": False},
+        },
+        "created_at": datetime.now(timezone.utc).isoformat(),
     }
+
+    await db.tenants.insert_one(tenant)
+    await db.users.update_one({"id": current_user["id"]}, {"$set": {"tenant_id": tenant["id"]}})
+
+    tenant.pop("_id", None)
+    return {"tenant": tenant, "message": "Tenant created successfully"}

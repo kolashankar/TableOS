@@ -1,130 +1,81 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, update, delete
-from typing import List, Optional
+from fastapi import APIRouter, HTTPException, Depends, Query
+from typing import Optional
 from datetime import datetime, timezone
-import logging
-
-from ..config.database import get_db
+from ..config.database import db
 from ..middleware.auth import get_current_super_admin
-from ..models.user import User, Role
-from ..models.tenant import Tenant, Plan, LayoutTemplate
-from ..schemas.tenant import TenantResponse, PlanResponse, LayoutTemplateResponse
-from ..schemas.auth import MessageResponse
+from ..services.auth_service import generate_id, hash_password
+import logging
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/superadmin", tags=["Super Admin"])
 
 @router.get("/dashboard/stats")
-async def get_dashboard_stats(
-    current_user: User = Depends(get_current_super_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Get super admin dashboard statistics"""
-    
-    # Total tenants
-    total_tenants = await db.scalar(select(func.count(Tenant.id)))
-    
-    # Active tenants
-    active_tenants = await db.scalar(
-        select(func.count(Tenant.id)).filter(Tenant.status == "active")
-    )
-    
-    # Total users
-    total_users = await db.scalar(select(func.count(User.id)))
-    
+async def get_dashboard_stats(current_user=Depends(get_current_super_admin)):
+    total_tenants = await db.tenants.count_documents({})
+    active_tenants = await db.tenants.count_documents({"status": "active"})
+    total_users = await db.users.count_documents({})
+    total_orders = await db.orders.count_documents({})
     return {
-        "total_tenants": total_tenants or 0,
-        "active_tenants": active_tenants or 0,
-        "onboarding_tenants": (total_tenants or 0) - (active_tenants or 0),
-        "total_users": total_users or 0,
-        "mrr": 0,  # Mock for now
-        "total_orders_today": 0
+        "total_tenants": total_tenants,
+        "active_tenants": active_tenants,
+        "onboarding_tenants": total_tenants - active_tenants,
+        "total_users": total_users,
+        "total_orders": total_orders,
+        "mrr": 0,
+        "total_orders_today": 0,
     }
 
-@router.get("/tenants", response_model=List[TenantResponse])
+@router.get("/tenants")
 async def list_tenants(
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
-    current_user: User = Depends(get_current_super_admin),
-    db: AsyncSession = Depends(get_db)
+    current_user=Depends(get_current_super_admin)
 ):
-    """List all tenants with filters"""
-    
-    query = select(Tenant)
-    
+    query = {}
     if status:
-        query = query.filter(Tenant.status == status)
-    
+        query["status"] = status
     if search:
-        query = query.filter(
-            (Tenant.business_name.ilike(f"%{search}%")) |
-            (Tenant.email.ilike(f"%{search}%"))
-        )
-    
-    result = await db.execute(query.order_by(Tenant.created_at.desc()))
-    tenants = result.scalars().all()
-    
-    return [TenantResponse.model_validate(t) for t in tenants]
+        query["business_name"] = {"$regex": search, "$options": "i"}
+    tenants = await db.tenants.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return tenants
 
-@router.get("/tenants/{tenant_id}", response_model=TenantResponse)
-async def get_tenant(
-    tenant_id: str,
-    current_user: User = Depends(get_current_super_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Get tenant details"""
-    
-    result = await db.execute(select(Tenant).filter(Tenant.id == tenant_id))
-    tenant = result.scalar_one_or_none()
-    
+@router.get("/tenants/{tenant_id}")
+async def get_tenant(tenant_id: str, current_user=Depends(get_current_super_admin)):
+    tenant = await db.tenants.find_one({"id": tenant_id}, {"_id": 0})
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
-    
-    return TenantResponse.model_validate(tenant)
+    return tenant
 
 @router.patch("/tenants/{tenant_id}/status")
-async def update_tenant_status(
-    tenant_id: str,
-    status: str,
-    current_user: User = Depends(get_current_super_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """Update tenant status"""
-    
-    await db.execute(
-        update(Tenant)
-        .where(Tenant.id == tenant_id)
-        .values(status=status)
-    )
-    await db.commit()
-    
-    return MessageResponse(message=f"Tenant status updated to {status}")
+async def update_tenant_status(tenant_id: str, status: str = Query(...), current_user=Depends(get_current_super_admin)):
+    await db.tenants.update_one({"id": tenant_id}, {"$set": {"status": status}})
+    return {"message": f"Tenant status updated to {status}", "success": True}
 
-@router.get("/plans", response_model=List[PlanResponse])
-async def list_plans(
-    current_user: User = Depends(get_current_super_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """List all subscription plans"""
-    
-    result = await db.execute(select(Plan).filter(Plan.is_active == True))
-    plans = result.scalars().all()
-    
-    return [PlanResponse.model_validate(p) for p in plans]
+@router.post("/tenants")
+async def create_tenant(data: dict, current_user=Depends(get_current_super_admin)):
+    tenant = {
+        "id": generate_id(),
+        "slug": data.get("slug", ""),
+        "business_name": data.get("business_name", ""),
+        "tagline": data.get("tagline", ""),
+        "description": data.get("description", ""),
+        "business_type": data.get("business_type", "restaurant"),
+        "phone": data.get("phone", ""),
+        "email": data.get("email", ""),
+        "address": data.get("address", ""),
+        "dine_in_enabled": data.get("dine_in_enabled", True),
+        "takeout_enabled": data.get("takeout_enabled", True),
+        "delivery_enabled": data.get("delivery_enabled", True),
+        "tax_rate": data.get("tax_rate", 0),
+        "delivery_fee": data.get("delivery_fee", 0),
+        "status": "active",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.tenants.insert_one(tenant)
+    tenant.pop("_id", None)
+    return tenant
 
-@router.get("/templates", response_model=List[LayoutTemplateResponse])
-async def list_templates(
-    current_user: User = Depends(get_current_super_admin),
-    db: AsyncSession = Depends(get_db)
-):
-    """List all layout templates"""
-    
-    result = await db.execute(
-        select(LayoutTemplate)
-        .filter(LayoutTemplate.is_active == True)
-        .order_by(LayoutTemplate.sort_order)
-    )
-    templates = result.scalars().all()
-    
-    return [LayoutTemplateResponse.model_validate(t) for t in templates]
+@router.get("/users")
+async def list_users(current_user=Depends(get_current_super_admin)):
+    users = await db.users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(500)
+    return users

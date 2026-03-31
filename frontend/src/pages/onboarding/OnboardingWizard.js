@@ -1,278 +1,76 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 import { toast } from 'sonner';
+import { Store, ArrowRight } from 'lucide-react';
 
 const OnboardingWizard = () => {
-  const [step, setStep] = useState(1);
-  const [plans, setPlans] = useState([]);
-  const [templates, setTemplates] = useState([]);
-  const [tenantId, setTenantId] = useState(null);
-  const [formData, setFormData] = useState({
-    slug: '',
-    business_name: '',
-    business_type: 'restaurant',
-    email: '',
-    phone: '',
-    tagline: '',
-    description: '',
-    selected_template: null,
-    selected_plan: null,
+  const [form, setForm] = useState({
+    business_name: '', slug: '', tagline: '', description: '', business_type: 'restaurant',
+    phone: '', email: '', address: '', dine_in_enabled: true, takeout_enabled: true, delivery_enabled: true,
   });
+  const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    fetchPlansAndTemplates();
-  }, []);
+  const handleSlug = (name) => {
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    setForm(prev => ({ ...prev, business_name: name, slug }));
+  };
 
-  const fetchPlansAndTemplates = async () => {
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
     try {
-      const [plansRes, templatesRes] = await Promise.all([
-        api.get('/onboarding/plans'),
-        api.get('/onboarding/templates'),
-      ]);
-      setPlans(plansRes.data);
-      setTemplates(templatesRes.data);
-    } catch (error) {
-      console.error('Error fetching data:', error);
-    }
-  };
-
-  const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
-  };
-
-  const handleStep1 = async () => {
-    if (!formData.slug || !formData.business_name) {
-      toast.error('Please fill all required fields');
-      return;
-    }
-
-    try {
-      const response = await api.post('/onboarding/tenant', {
-        slug: formData.slug,
-        business_name: formData.business_name,
-        business_type: formData.business_type,
-        email: formData.email,
-        phone: formData.phone,
-      });
-      setTenantId(response.data.id);
-      toast.success('Tenant created!');
-      setStep(2);
-    } catch (error) {
-      toast.error(error.response?.data?.detail || 'Failed to create tenant');
-    }
-  };
-
-  const handleStep2 = async () => {
-    try {
-      await api.patch(`/onboarding/tenant/${tenantId}`, {
-        tagline: formData.tagline,
-        description: formData.description,
-      });
-      setStep(3);
-    } catch (error) {
-      toast.error('Failed to update details');
-    }
-  };
-
-  const handleStep3 = () => {
-    if (!formData.selected_template) {
-      toast.error('Please select a template');
-      return;
-    }
-    setStep(4);
-  };
-
-  const handleComplete = async () => {
-    if (!formData.selected_plan) {
-      toast.error('Please select a plan');
-      return;
-    }
-
-    try {
-      await api.post(`/onboarding/tenant/${tenantId}/complete`, null, {
-        params: { plan_id: formData.selected_plan },
-      });
-      toast.success('🎉 Onboarding complete! Welcome to TableOS');
+      const res = await api.post('/onboarding/create-tenant', form);
+      const user = JSON.parse(localStorage.getItem('user') || '{}');
+      user.tenant_id = res.data.tenant.id;
+      localStorage.setItem('user', JSON.stringify(user));
+      toast.success('Restaurant created!');
       navigate('/admin');
-    } catch (error) {
-      toast.error('Failed to complete onboarding');
-    }
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Failed to create tenant');
+    } finally { setLoading(false); }
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-teal-50 to-blue-100 p-4">
-      <div className="max-w-4xl mx-auto py-12">
-        {/* Progress Bar */}
-        <div className="mb-8">
-          <div className="flex justify-between items-center mb-2">
-            {[1, 2, 3, 4].map((s) => (
-              <div
-                key={s}
-                className={`w-1/4 h-2 rounded-full mx-1 ${
-                  s <= step ? 'bg-teal-600' : 'bg-gray-300'
-                }`}
-              />
-            ))}
-          </div>
-          <p className="text-center text-sm text-gray-600">Step {step} of 4</p>
-        </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              {step === 1 && 'Step 1: Business Details'}
-              {step === 2 && 'Step 2: Tell us more'}
-              {step === 3 && 'Step 3: Choose Layout'}
-              {step === 4 && 'Step 4: Select Plan'}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {/* Step 1: Basic Details */}
-            {step === 1 && (
-              <div className="space-y-4">
-                <Input
-                  name="business_name"
-                  placeholder="Business Name"
-                  value={formData.business_name}
-                  onChange={handleChange}
-                  required
-                />
-                <Input
-                  name="slug"
-                  placeholder="URL Slug (e.g., my-restaurant)"
-                  value={formData.slug}
-                  onChange={handleChange}
-                  required
-                />
-                <Input
-                  name="email"
-                  type="email"
-                  placeholder="Business Email"
-                  value={formData.email}
-                  onChange={handleChange}
-                />
-                <Input
-                  name="phone"
-                  placeholder="Business Phone"
-                  value={formData.phone}
-                  onChange={handleChange}
-                />
-                <Button onClick={handleStep1} className="w-full">
-                  Continue
-                </Button>
+    <div className="min-h-screen bg-[#0a0f1c] flex items-center justify-center p-4" data-testid="onboarding-page">
+      <Card className="w-full max-w-lg bg-[#111827]/90 border-[#1e293b] backdrop-blur-xl">
+        <CardHeader className="text-center">
+          <Store className="h-10 w-10 text-emerald-400 mx-auto mb-2" />
+          <CardTitle className="text-white text-xl">Setup Your Restaurant</CardTitle>
+          <CardDescription className="text-slate-400">Tell us about your business</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Input placeholder="Restaurant Name" value={form.business_name} onChange={e => handleSlug(e.target.value)} required className="bg-[#1e293b] border-[#334155] text-white" data-testid="onboarding-name-input" />
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400 text-sm shrink-0">tableos.com/</span>
+              <Input placeholder="slug" value={form.slug} onChange={e => setForm({...form, slug: e.target.value})} required className="bg-[#1e293b] border-[#334155] text-white" data-testid="onboarding-slug-input" />
+            </div>
+            <Input placeholder="Tagline" value={form.tagline} onChange={e => setForm({...form, tagline: e.target.value})} className="bg-[#1e293b] border-[#334155] text-white" />
+            <Input placeholder="Phone" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} className="bg-[#1e293b] border-[#334155] text-white" />
+            <Input placeholder="Email" value={form.email} onChange={e => setForm({...form, email: e.target.value})} className="bg-[#1e293b] border-[#334155] text-white" />
+            <Input placeholder="Address" value={form.address} onChange={e => setForm({...form, address: e.target.value})} className="bg-[#1e293b] border-[#334155] text-white" />
+            <div className="space-y-2">
+              <p className="text-slate-300 text-sm">Order Modes</p>
+              <div className="flex gap-3">
+                {[{ key: 'dine_in_enabled', label: 'Dine In' }, { key: 'takeout_enabled', label: 'Takeout' }, { key: 'delivery_enabled', label: 'Delivery' }].map(m => (
+                  <label key={m.key} className="flex items-center gap-2 text-slate-300 text-sm cursor-pointer">
+                    <input type="checkbox" checked={form[m.key]} onChange={e => setForm({...form, [m.key]: e.target.checked})} className="rounded" />
+                    {m.label}
+                  </label>
+                ))}
               </div>
-            )}
-
-            {/* Step 2: Additional Info */}
-            {step === 2 && (
-              <div className="space-y-4">
-                <Input
-                  name="tagline"
-                  placeholder="Tagline (e.g., Best Pizza in Town)"
-                  value={formData.tagline}
-                  onChange={handleChange}
-                />
-                <textarea
-                  name="description"
-                  placeholder="Description"
-                  value={formData.description}
-                  onChange={handleChange}
-                  className="w-full p-3 border rounded-md"
-                  rows="4"
-                />
-                <div className="flex gap-3">
-                  <Button variant="outline" onClick={() => setStep(1)} className="w-full">
-                    Back
-                  </Button>
-                  <Button onClick={handleStep2} className="w-full">
-                    Continue
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {/* Step 3: Template Selection */}
-            {step === 3 && (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {templates.map((template) => (
-                    <div
-                      key={template.id}
-                      onClick={() =>
-                        setFormData({ ...formData, selected_template: template.id })
-                      }
-                      className={`p-4 border-2 rounded-lg cursor-pointer transition ${
-                        formData.selected_template === template.id
-                          ? 'border-teal-600 bg-teal-50'
-                          : 'border-gray-200 hover:border-teal-300'
-                      }`}
-                    >
-                      <div className="h-32 bg-gray-100 rounded mb-3 flex items-center justify-center">
-                        <span className="text-gray-400 text-xs">Preview</span>
-                      </div>
-                      <h3 className="font-semibold text-sm">{template.name}</h3>
-                      <p className="text-xs text-gray-600">{template.description}</p>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-3">
-                  <Button variant="outline" onClick={() => setStep(2)} className="w-full">
-                    Back
-                  </Button>
-                  <Button onClick={handleStep3} className="w-full">
-                    Continue
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {/* Step 4: Plan Selection */}
-            {step === 4 && (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {plans.map((plan) => (
-                    <div
-                      key={plan.id}
-                      onClick={() =>
-                        setFormData({ ...formData, selected_plan: plan.id })
-                      }
-                      className={`p-6 border-2 rounded-lg cursor-pointer transition ${
-                        formData.selected_plan === plan.id
-                          ? 'border-teal-600 bg-teal-50'
-                          : 'border-gray-200 hover:border-teal-300'
-                      }`}
-                    >
-                      <h3 className="font-bold text-lg mb-2">{plan.name}</h3>
-                      <div className="text-2xl font-bold text-teal-600 mb-4">
-                        ₹{(plan.price_monthly / 100).toFixed(0)}
-                        <span className="text-sm text-gray-600">/month</span>
-                      </div>
-                      <ul className="space-y-2 text-sm text-gray-600">
-                        <li>✓ {plan.max_tables} Tables</li>
-                        <li>✓ {plan.max_menu_items} Menu Items</li>
-                        <li>✓ {plan.max_staff} Staff</li>
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-3">
-                  <Button variant="outline" onClick={() => setStep(3)} className="w-full">
-                    Back
-                  </Button>
-                  <Button onClick={handleComplete} className="w-full">
-                    Complete Setup
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+            </div>
+            <Button type="submit" disabled={loading} className="w-full bg-emerald-500 hover:bg-emerald-600 h-11" data-testid="onboarding-submit-button">
+              {loading ? 'Creating...' : <span className="flex items-center gap-2">Launch Restaurant <ArrowRight className="h-4 w-4" /></span>}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </div>
   );
 };
