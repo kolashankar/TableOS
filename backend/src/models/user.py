@@ -16,7 +16,7 @@ class Role(str, enum.Enum):
 class User(Base, IDMixin, TimestampMixin):
     __tablename__ = "users"
     
-    tenant_id = Column(String, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True)
+    tenant_id = Column(String, nullable=True)  # Removed FK temporarily for SQLite
     email = Column(String, nullable=False)
     phone = Column(String)
     password_hash = Column(String)
