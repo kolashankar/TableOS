@@ -15,6 +15,8 @@ from .routes.menu import router as menu_router
 from .routes.orders import router as orders_router
 from .routes.tables import router as tables_router
 from .routes.public import router as public_router
+from .routes.loyalty import router as loyalty_router, coupon_router, review_router
+from .routes.analytics import router as analytics_router
 
 # Configure logging
 logging.basicConfig(
@@ -133,6 +135,10 @@ app.include_router(menu_router, prefix="/api")
 app.include_router(orders_router, prefix="/api")
 app.include_router(tables_router, prefix="/api")
 app.include_router(public_router, prefix="/api")
+app.include_router(loyalty_router, prefix="/api")
+app.include_router(coupon_router, prefix="/api")
+app.include_router(review_router, prefix="/api")
+app.include_router(analytics_router, prefix="/api")
 
 # For development
 if __name__ == "__main__":
